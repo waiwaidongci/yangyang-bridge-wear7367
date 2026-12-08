@@ -33,3 +33,13 @@ def normalize(rows):
     if len(identifiers) != len(rows):
         raise ValueError("Observation IDs must be unique within a batch.")
     return rows
+
+
+def canonical(rows):
+    """Order-independent view of a batch.
+
+    Re-recording the same observations in a different order must describe the
+    same batch, so both the stored checksum and every downstream calculation
+    canonicalize rows by their stable identifier before hashing or fitting.
+    """
+    return sorted(rows, key=lambda row: row["id"])

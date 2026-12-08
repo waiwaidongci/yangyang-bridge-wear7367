@@ -4,6 +4,7 @@ from sklearn.ensemble import RandomForestRegressor
 from sklearn.metrics import mean_absolute_error
 from sklearn.model_selection import train_test_split
 
+from src.domain.contract import canonical
 from src.domain.numeric import matrix, number
 
 
@@ -11,6 +12,10 @@ FIELDS = ["axles", "travel_mm", "wet_hours", "age_days"]
 
 
 def evaluate(rows, params):
+    # Canonical ordering makes the holdout split, forest fit and review list
+    # invariant to upload order: a shuffled re-recording reproduces the exact
+    # same metrics, predictions and manual-reading candidates as the original.
+    rows = canonical(rows)
     data = matrix(rows, FIELDS)
     target = matrix(rows, ["wear_mm"]).ravel()
     train, test = train_test_split(np.arange(len(rows)), test_size=0.25, random_state=19)

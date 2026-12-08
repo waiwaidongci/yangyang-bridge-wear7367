@@ -9,7 +9,7 @@ from src.domain.contract import RESOURCE
 from src.enums import Role
 from src.errors import Problem
 from src.principal import current_user, require
-from src.schemas.datasets import DatasetDetail, DatasetInput, DatasetItem
+from src.schemas.datasets import BatchRecords, DatasetDetail, DatasetInput, DatasetItem
 from src.services import csv_ingest, datasets
 
 
@@ -20,9 +20,10 @@ router = APIRouter(prefix=f"/{RESOURCE}", tags=["Observation batches"])
 def list_batches(
     limit: Annotated[int, Query(ge=1, le=100)] = 30,
     offset: Annotated[int, Query(ge=0)] = 0,
+    name: Annotated[str | None, Query(min_length=3, max_length=120)] = None,
     _user=Depends(current_user),
 ):
-    return datasets.list_batches(limit, offset)
+    return datasets.list_batches(limit, offset, name)
 
 
 @router.post("", response_model=DatasetItem, status_code=201)
@@ -51,6 +52,11 @@ async def ingest_csv(
         content.extend(chunk)
     payload = await run_in_threadpool(csv_ingest.read_upload, name, bytes(content))
     return await run_in_threadpool(datasets.ingest, payload, user["id"])
+
+
+@router.get("/{dataset_id}/records", response_model=BatchRecords)
+def batch_records(dataset_id: UUID, _user=Depends(current_user)):
+    return datasets.full_records(dataset_id)
 
 
 @router.get("/{dataset_id}", response_model=DatasetDetail)

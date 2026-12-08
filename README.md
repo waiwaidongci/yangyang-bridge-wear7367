@@ -13,13 +13,14 @@
 │   │   ├── app.py             FastAPI 应用入口，挂载路由和中间件
 │   │   ├── worker.py          后台进程入口，领取并执行队列中的计算任务
 │   │   ├── domain/            钢桥伸缩缝磨耗估计的输入约束、算法和样本生成逻辑
-│   │   │   ├── contract.py    定义观测字段、取值范围和计算参数
-│   │   │   ├── algorithm.py   实现随机森林回归
+│   │   │   ├── contract.py    定义观测字段、取值范围和计算参数，含按 id 规范化逻辑
+│   │   │   ├── algorithm.py   实现随机森林回归（拟合前规范化，保证乱序重录结果一致）
 │   │   │   └── fixture.py     生成演示用的合成观测数据
-│   │   ├── models/            读写 PostgreSQL 中的用户、数据集、任务和审计记录
-│   │   ├── routes/            提供登录、数据集导入、任务查询和结果审核接口
-│   │   ├── schemas/           校验数据集和计算任务的请求字段
+│   │   ├── models/            读写 PostgreSQL 中的用户、数据集、任务、交接和审计记录
+│   │   ├── routes/            提供登录、数据集导入、任务查询、结果审核和交接接口
+│   │   ├── schemas/           校验数据集、计算任务和交接的请求字段
 │   │   └── services/          处理数据导入、执行计算，并导出审核通过的结果
+│   ├── tests/                 内嵌 PostgreSQL 与 fakeredis 的端到端测试（不打进运行镜像）
 │   ├── Dockerfile             构建 API 和后台进程共用的镜像
 │   └── requirements.txt       后端 Python 依赖
 ├── gateway/                   Nginx 入口配置，将 HTTP 请求转发至后端 API
@@ -52,8 +53,15 @@ curl --fail http://127.0.0.1:18240/api/workflow
 3. 通过 `POST /api/runs` 提交 `dataset_id` 及可选 `parameters`。重复请求复用 `Idempotency-Key`。
 4. 运行从 `queued` 进入 `running`，最终保存 `succeeded` 或 `failed`。使用 `GET /api/runs/{id}` 获取结果。通过 `GET /api/runs/{id}/triage` 分页取得待复核项。
 5. 审核员检查 随机森林回归 指标 `holdout_mae`。门槛为 ≤ 2.5，低质量输出只能拒绝。
-6. 审核员向 `PUT /api/runs/{id}/review` 写入 `approve` 或 `reject` 及说明。
-7. 下游从 `GET /api/runs/{id}/release` 取带输入 SHA-256 的发布清单，并从同前缀的 `release.csv` 获取观测级或特征级交付。
+6. 审核员向 `PUT /api/runs/{id}/review` 写入 `approve` 或 `reject` 及说明。**批准即发布交接**：系统为该批次生成唯一的当前交接（handoff）。对同一批次再次批准另一运行时，旧交接在同一事务内被撤回（withdrawn），系统始终只保留一份当前交接；被撤回的交接仍留在审计中，但不能再被发布引用（`release` 返回 `409 handoff_withdrawn`）。
+7. 下游从 `GET /api/runs/{id}/release` 取带输入 SHA-256 的发布清单，并从同前缀的 `release.csv` 获取观测级或特征级交付。只有当前交接对应的运行可以发布。
+
+### 重录、重试与交接不变性
+
+- **乱序重录即同一批次**：校验和按观测 `id` 规范化后计算，随机森林在拟合前同样按 `id` 排序。同一批 180 条观测无论以何种顺序重新录入，都得到相同的批次 ID、相同的 SHA-256、相同的 `holdout_mae` 和相同的人工量尺候单（不会再从 19 条变成 18 条）。重录不会覆盖或丢失原录单，仅追加一条 `dataset.rerecorded` 审计。
+- **重试结论稳定**：算法的随机种子固定且输入已规范化，重复计算产生逐字节一致的结果。
+- **按批号查整批**：`GET /api/joint-surveys/{id}/records` 一次主键查询返回该批全部原始记录（含重录后的 180 条），实测毫秒级返回，满足整批 5 秒以内的要求。`GET /api/joint-surveys?name=<名称>` 支持按名称精确查批号。
+- **唯一当前交接**：每批至多一条 `current` 交接，由部分唯一索引 `handoffs_one_current` 兜底。`GET /api/joint-surveys/{id}/handoff` 取当前交接，`GET /api/joint-surveys/{id}/handoff/history`（审核员）查看当前与撤回历史，`GET /api/handoffs/{id}` 按交接号查阅。
 
 登录请求样例
 
@@ -63,7 +71,7 @@ curl --fail http://127.0.0.1:18240/api/auth/login \
   -d '{"username":"analyst","password":"Local-bridge-2026!"}'
 ```
 
-后续请求需提供 `Authorization: Bearer <access_token>`。读接口使用 `limit`、`offset` 分页。数据名称在同一工程内唯一，重复上传相同内容返回同一批次 ID。
+后续请求需提供 `Authorization: Bearer <access_token>`。读接口使用 `limit`、`offset` 分页。数据名称在同一工程内唯一，重复上传相同内容（含乱序重录）返回同一批次 ID。
 
 ## 观测与算法
 

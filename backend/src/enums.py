@@ -17,3 +17,8 @@ class RunState(StrEnum):
 class Verdict(StrEnum):
     APPROVE = "approve"
     REJECT = "reject"
+
+
+class HandoffStatus(StrEnum):
+    CURRENT = "current"
+    WITHDRAWN = "withdrawn"

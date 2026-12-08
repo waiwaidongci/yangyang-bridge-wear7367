@@ -5,7 +5,7 @@ from src.database import pool
 from src.domain.contract import RESOURCE
 from src.enums import Verdict
 from src.errors import Problem
-from src.models import reviews, runs
+from src.models import handoffs, reviews, runs
 
 
 def publication(run_id):
@@ -14,10 +14,19 @@ def publication(run_id):
         if run is None:
             raise Problem(404, "run_missing", "Run was not found.")
         review = reviews.retrieve(conn, run_id)
-    if review is None or review["verdict"] != Verdict.APPROVE:
-        raise Problem(409, "release_not_approved", "Publication requires reviewer approval.")
+        if review is None or review["verdict"] != Verdict.APPROVE:
+            raise Problem(409, "release_not_approved", "Publication requires reviewer approval.")
+        # Only the single operative handoff may be released. A handoff that a
+        # later approval withdrew stays in the audit trail but cannot be used.
+        current = handoffs.current_for_run(conn, run_id)
+        if current is None:
+            raise Problem(
+                409, "handoff_withdrawn",
+                "This handoff was withdrawn by a later approved run and can no longer be referenced.",
+            )
     return {
         "release_id": run_id,
+        "handoff_id": current["id"],
         "resource": RESOURCE,
         "dataset_id": run["dataset_id"],
         "dataset_sha256": run["report"]["dataset_sha256"],

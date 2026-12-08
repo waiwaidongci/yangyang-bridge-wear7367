@@ -21,8 +21,18 @@ def retrieve(conn, dataset_id):
     return conn.execute("SELECT * FROM datasets WHERE id=%s", (dataset_id,)).fetchone()
 
 
-def latest(conn, limit, offset):
+def retrieve_by_name(conn, name):
+    return conn.execute("SELECT * FROM datasets WHERE name=%s", (name,)).fetchone()
+
+
+def latest(conn, limit, offset, name=None):
+    if name is None:
+        query = f"SELECT {SUMMARY} FROM datasets"
+        args = ()
+    else:
+        query = f"SELECT {SUMMARY} FROM datasets WHERE name=%s"
+        args = (name,)
     return conn.execute(
-        f"SELECT {SUMMARY} FROM datasets ORDER BY created_at DESC, id DESC LIMIT %s OFFSET %s",
-        (limit, offset),
+        query + " ORDER BY created_at DESC, id DESC LIMIT %s OFFSET %s",
+        (*args, limit, offset),
     ).fetchall()

@@ -23,3 +23,14 @@ class DatasetItem(BaseModel):
 
 class DatasetDetail(DatasetItem):
     preview: list[dict[str, Any]]
+
+
+class BatchRecords(BaseModel):
+    """The complete batch, addressable by its batch number (dataset id)."""
+
+    batch_no: UUID
+    name: str
+    checksum: str
+    row_count: int
+    created_at: datetime
+    rows: list[dict[str, Any]]
